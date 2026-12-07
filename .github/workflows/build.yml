@@ -1,0 +1,78 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to create a release on version tags
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install LuaJIT (the Lua runtime BeamNG uses) and zip
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq luajit zip
+
+      - name: Lua syntax check
+        run: |
+          set -e
+          find quick_restart -name '*.lua' -print0 | while IFS= read -r -d '' f; do
+            echo "checking $f"
+            luajit -b "$f" /dev/null
+          done
+
+      - name: JSON check (input actions)
+        run: |
+          set -e
+          find quick_restart -name '*.json' -print0 | while IFS= read -r -d '' f; do
+            echo "checking $f"
+            python3 -m json.tool "$f" > /dev/null
+          done
+
+      - name: Read mod version
+        id: version
+        run: |
+          v=$(sed -n "s/^local VERSION = '\(.*\)'.*/\1/p" quick_restart/lua/ge/extensions/quickRestart.lua)
+          test -n "$v" || { echo "VERSION not found in quickRestart.lua"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Mod version: $v"
+
+      - name: Tag must match the mod version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          if [ "${GITHUB_REF_NAME}" != "v${{ steps.version.outputs.version }}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match VERSION ${{ steps.version.outputs.version }} in quickRestart.lua"
+            exit 1
+          fi
+
+      - name: Package (repository zip)
+        run: ./make-zip.sh
+
+      - name: Zip layout check (top-level folders only, no readme inside)
+        run: |
+          set -e
+          top=$(unzip -Z1 dist/quick_restart_mk.zip | cut -d/ -f1 | sort -u | tr '\n' ' ')
+          echo "zip root: $top"
+          [ "$top" = "lua scripts " ] || { echo "unexpected zip root"; exit 1; }
+          if unzip -Z1 dist/quick_restart_mk.zip | grep -qiE 'readme|license'; then echo "readme/licence must not be inside the zip"; exit 1; fi
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: quick_restart_mk-${{ steps.version.outputs.version }}
+          path: dist/quick_restart_mk.zip
+          if-no-files-found: error
+
+      - name: GitHub release (version tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/quick_restart_mk.zip \
+            --title "Quick Restart ${GITHUB_REF_NAME}" \
+            --generate-notes

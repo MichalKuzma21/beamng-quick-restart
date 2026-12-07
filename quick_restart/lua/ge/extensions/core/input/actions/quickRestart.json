@@ -1,0 +1,12 @@
+{
+  "quickRestart_restart": {
+    "cat": "gameplay",
+    "order": 950,
+    "isBasic": true,
+    "ctx": "tlua",
+    "actionMap": "Normal",
+    "onDown": "extensions.load('quickRestart'); quickRestart.restart()",
+    "title": "Quick Restart: restart challenge",
+    "desc": "Restarts the current mission or challenge with the same settings and presses Start for you."
+  }
+}
